@@ -84,6 +84,8 @@ struct NewSessionView: View {
     /// How far down the prompt starts its way up to where the chat shows it.
     @State private var rise: CGFloat = 0
     @State var worktreeOptions = false
+    @State var worktreeDraft = NewSessionDraft(project: "", place: .newWorktree)
+    @State private var confirmingDiscard = false
     @State var providersError: String?
     @State var effortOpen = false
     @State var attachSource: AttachSource?
@@ -93,6 +95,7 @@ struct NewSessionView: View {
     @State var composerExpanded = false
     @FocusState var focused: Bool
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.projectFace) var face
     @Environment(\.sessionLaunch) private var launch
     @Environment(\.launchHosts) private var launchHosts
@@ -150,16 +153,13 @@ struct NewSessionView: View {
 
     var body: some View {
         screen
-        .hidesNavigationBar()
-        .sheet(isPresented: $worktreeOptions) {
-            NavigationStack {
-                WorktreeSheet(
-                    project: project?.name, draft: $form.draft, branches: branches, branchError: workspace.branchErrors[mainTree],
-                    retryBranches: { Task { await loadBranches() } }, canChooseSource: workspace.canManage, taken: taken,
-                    setup: nil, actionTitle: "Done", cancel: { worktreeOptions = false }, action: { worktreeOptions = false })
-            }
-            .presentationDetents([.height(470), .large])
-        }
+        .navigationTitle("New session")
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(hasDraft)
+        #endif
+        .toolbar { navigation }
+        .sheet(isPresented: $worktreeOptions) { worktreeEditor }
         .onChange(of: ObjectIdentifier(host), initial: true) { _, _ in picked(host) }
         .task(id: host.id) { await load() }
         .task(id: [host.id, draft.provider.rawValue, online ? "online" : ""]) { await loadModels(workspace, draft.provider) }
@@ -202,19 +202,51 @@ struct NewSessionView: View {
 
     nonisolated static let screenSpace = "screen"
 
-    private var screen: some View {
-        VStack(spacing: 0) {
-            TopBar {
-                VStack(spacing: 2) {
-                    Text(starting && creation?.title.isEmpty == false ? creation?.title ?? "" : "New session")
-                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text.color).accessibilityAddTraits(.isHeader)
-                    if starting, let plan = creation?.plan {
-                        Text(SessionText.launchPlace(plan, project: workspace.project(plan.spec.project)))
-                            .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.text2.color).truncationMode(.middle)
+    private var hasDraft: Bool {
+        !starting && (!draft.prompt.isEmpty || !images.list.isEmpty)
+    }
+
+    @ToolbarContentBuilder
+    private var navigation: some ToolbarContent {
+        if hasDraft {
+            ToolbarItem(placement: .navigation) {
+                Button("Back", systemImage: "chevron.backward") { confirmingDiscard = true }
+                    .labelStyle(.iconOnly)
+                    .alert("Discard this draft?", isPresented: $confirmingDiscard) {
+                        Button("Discard", role: .destructive) { dismiss() }
+                        Button("Keep Editing", role: .cancel) {}
                     }
+            }
+        }
+        if starting, let creation, let plan = creation.plan {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 2) {
+                    Text(creation.title.isEmpty ? "New session" : creation.title).font(Typography.headline)
+                    Text(SessionText.launchPlace(plan, project: workspace.project(plan.spec.project)))
+                        .font(.caption.monospaced()).foregroundStyle(Palette.text2.color).truncationMode(.middle)
                 }
                 .lineLimit(1)
             }
+        }
+    }
+
+    private var worktreeEditor: some View {
+        let problem = worktreeDraft.problem(taken: taken)
+        return NavigationStack {
+            WorktreeSheet(
+                project: project?.name, draft: $worktreeDraft, branches: branches, branchError: workspace.branchErrors[mainTree],
+                retryBranches: { Task { await loadBranches() } }, canChooseSource: workspace.canManage, taken: taken,
+                setup: nil, actionTitle: "Done", actionEnabled: problem == nil, problem: problem, cancel: { worktreeOptions = false }
+            ) {
+                (draft.source, draft.base, draft.name) = (worktreeDraft.source, worktreeDraft.base, worktreeDraft.name)
+                worktreeOptions = false
+            }
+        }
+        .presentationDetents([.height(470), .large])
+    }
+
+    private var screen: some View {
+        VStack(spacing: 0) {
             ZStack {
                 if starting {
                     StartingThread(creation: creation, rise: rise, sent: sentPrompt, edit: editSetup) { requestId.map(workspace.runKept) }
@@ -231,7 +263,7 @@ struct NewSessionView: View {
                 composer
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.screenSpace)).minY } action: { composerTop = $0 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.screenSpace)).minY } action: { headroom = max($0 - RowHeight.topBar - Space.s, 0) }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.screenSpace)).minY } action: { headroom = max($0 - Space.s, 0) }
             .padding(.horizontal, Space.l)
             .padding(.bottom, Space.s)
             .frame(maxWidth: 744)

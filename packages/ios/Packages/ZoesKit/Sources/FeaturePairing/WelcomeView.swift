@@ -26,7 +26,7 @@ struct WelcomeView: View {
     var body: some View {
         GeometryReader { screen in
             ScrollView {
-                welcome
+                welcome(height: screen.size.height)
                     .padding(.top, screen.size.height < 660 ? Space.xl : max(0, 110 - screen.safeAreaInsets.top))
                     .padding(.bottom, max(0, 34 - screen.safeAreaInsets.bottom))
                     .frame(maxWidth: 560)
@@ -36,14 +36,16 @@ struct WelcomeView: View {
         }
         .modifier(WelcomeDither(on: cloud == nil || scheme == .light))
         .screenBackground()
-        .hidesNavigationBar()
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
-    private var welcome: some View {
+    private func welcome(height: CGFloat) -> some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
-                Mascot(.waiting, size: 120).padding(.top, -12)
-                Text("Zoes").textStyle(.largeTitle).foregroundStyle(Palette.text.color).padding(.top, 18)
+                Mascot(.waiting, size: min(120, height / 7))
+                Text("Zoes").textStyle(.largeTitle).foregroundStyle(Palette.text.color).padding(.top, Space.s)
                 Text("Watch and drive the coding agents on your \(cloud == nil ? "machine" : "machines")")
                     .textStyle(.body).foregroundStyle(Palette.text2.color).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 290).padding(.top, Space.s)
@@ -58,9 +60,12 @@ struct WelcomeView: View {
                 .padding(.horizontal, Space.m).padding(.vertical, Space.s).frame(minHeight: RowHeight.single)
             }
             .padding(.horizontal, Space.l)
-            .padding(.top, 28)
+            .padding(.top, Space.l)
             Spacer(minLength: Space.l).frame(maxHeight: 100)
-            if let cloud { signIn(cloud) } else { actions }
+            Group { if let cloud { signIn(cloud) } else { actions } }
+                .buttonBorderShape(.roundedRectangle(radius: Radius.card))
+                .controlSize(.large)
+                .tint(Palette.text.color)
         }
     }
 
@@ -74,12 +79,14 @@ struct WelcomeView: View {
                 model.path.append(.scan)
             } label: {
                 Label { Text("Scan pairing code") } icon: { Icon.qr.image(size: 18) }
+                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.action(.primary, fullWidth: true))
+            .buttonStyle(.borderedProminent)
             Button { model.path.append(.enter) } label: {
                 Label { Text("Enter code instead") } icon: { Icon.keyboard.image(size: 18) }
+                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.action(.secondary, fullWidth: true))
+            .buttonStyle(.bordered)
             GetTailscale()
                 .padding(.top, 6)
         }
@@ -100,15 +107,18 @@ extension WelcomeView {
                     }
                 } label: {
                     Label { Text("Continue with \(provider.title)") } icon: { BrandLogo(provider.rawValue) }
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.action(.secondary, fullWidth: true))
+                .buttonStyle(.bordered)
                 .disabled(cloud.state == .signingIn)
             }
             if let failure = cloud.failure { Text(failure).textStyle(.meta).foregroundStyle(Palette.red.color) }
             Text("New here? Signing in creates your account.")
                 .textStyle(.meta).foregroundStyle(Palette.text2.color).multilineTextAlignment(.center).padding(.top, 2)
-            Button("Pair with a QR code instead") { model.path.append(.scan) }
-                .buttonStyle(.plain).font(Typography.rowTitle).foregroundStyle(Palette.accent.color).padding(.top, Space.s)
+            Button { model.path.append(.scan) } label: {
+                Text("Pair with a QR code instead").font(Typography.rowTitle).foregroundStyle(Palette.accent.color).hitTarget()
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, Space.l)
     }

@@ -39,14 +39,14 @@ struct ScopePicker: View {
                     Text(name)
                     if picked == .all { Text("All") }
                 }
-                .font(.system(size: 15, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(Palette.text.color)
                 .lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.text2.color)
             }
             .padding(.leading, 6)
             .padding(.trailing, Space.m)
-            .frame(height: 36)
+            .frame(minHeight: 36)
             .glass(in: Capsule(), interactive: true)
             .hitTarget()
         }
