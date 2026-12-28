@@ -55,7 +55,7 @@ use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-use store::prefs::sidebar::Pages;
+use store::prefs::sidebar::{Pages, SessionSort};
 use theme::*;
 
 pub(crate) struct State {
@@ -467,6 +467,10 @@ impl Desktop {
         recency::orders(self.store.sidebar.pages, self.store.sections.sort)
     }
 
+    pub(super) fn trees_by_hand(&self) -> bool {
+        self.store.sidebar.sort == SessionSort::Manual && !self.by_recency()
+    }
+
     pub(super) fn rail_width(&self) -> f32 {
         if self.has_rail() { RAIL } else { 0. }
     }
@@ -500,8 +504,12 @@ impl Desktop {
 
     /// `state` of a tree in `p`, as a row shows it: a host that can't be reached has nothing working, so its spinners stop.
     pub(super) fn calm(&self, p: &str, state: Option<ui::State>) -> Option<ui::State> {
-        let unreachable = hosts::split(p).0.is_some_and(|h| !self.fleet.hosts.links.online(h));
+        let unreachable = self.unreachable(p);
         state.filter(|s| !(unreachable && *s == ui::State::Working))
+    }
+
+    pub(super) fn unreachable(&self, p: &str) -> bool {
+        hosts::split(p).0.is_some_and(|h| !self.fleet.hosts.links.online(h))
     }
 
     pub(super) fn tree_cards(&self, project: &str, tree: &str, cx: &App) -> Vec<Card> {
@@ -536,6 +544,7 @@ impl Desktop {
             toggle: title.toggle,
             pages,
             by_recency: self.by_recency(),
+            trees_by_hand: self.trees_by_hand(),
             rule: title.rule,
             head_pad: crate::desktop::chrome::aside_head_pad(HAS_LIGHTS, self.has_rail(), self.store.appearance.zoom_factor()),
             tools: self
