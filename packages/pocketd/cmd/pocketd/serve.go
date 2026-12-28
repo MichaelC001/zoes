@@ -252,8 +252,10 @@ func serve(sock, handed string) error {
 		o.engine.AskClosed(req.AgentID, req.RequestID)
 	}
 	var meter idleMeter
+	sims := sim.New(filepath.Join(home, "sim"), d.LoginEnv)
 	d.Agents.OnStatus = func(id, provider, from, to string) {
 		meter.used()
+		sims.Used()
 		evs.Emit(events.Event{Kind: "status", Agent: id, Provider: provider, From: from, To: to})
 		notifier.Kick(id, from, to)
 		select {
@@ -272,6 +274,7 @@ func serve(sock, handed string) error {
 	}
 	d.Terminals.OnInput = func(id string, b []byte) {
 		meter.used()
+		sims.Used()
 		d.Input(id, b)
 	}
 	d.Terminals.OnReport = d.Report
@@ -422,12 +425,13 @@ func serve(sock, handed string) error {
 		}
 		return sessionmove.Ignored(sessionmove.Local(user, config.SharedHome(), d.LoginEnv), tree)
 	}
-	ws.Sim, ws.SimPort = sim.New(filepath.Join(home, "sim"), d.LoginEnv), func() int { return live.Load().Port() }
+	ws.Sim, ws.SimPort = sims, func() int { return live.Load().Port() }
 	defer ws.Sim.Close()
 	if err := ws.Sim.Keep(db); err != nil {
 		return err
 	}
 	o.tools.Add(ws.Sim.Tools()...)
+	go ws.Sim.TurnOffIdle(ctx, func() bool { return mayUseDevice(d.Agents, d.Terminals.List()) })
 	go ws.Ports.Run(ctx)
 	direct.Handler = ws.DirectHandler()
 	lan.Handler = ws
