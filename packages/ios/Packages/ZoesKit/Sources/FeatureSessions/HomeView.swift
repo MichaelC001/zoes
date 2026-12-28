@@ -341,6 +341,13 @@ extension HostModel {
         return found?.1.sessions.map { .chat(mac: mac, agentId: $0) } ?? []
     }
 
+    /// The worktree or Local that closing session `id` would empty, or nil when the phone can't delete it.
+    func emptied(closing id: String) -> HomeList.Tree? {
+        guard workspace.canManage else { return nil }
+        let starting = Set(workspace.creations.values.filter { !$0.done && $0.error == nil }.compactMap(\.place))
+        return homeList().emptied(closing: id, starting: starting) { sessions.session($0)?.listing.terminalId }
+    }
+
     /// The home list from what the stores hold now, without the trees being deleted.
     func homeList(sort: Sidebar.SessionSort = .newest, projectSort: HomeList.ProjectSort = .manual, open: String? = nil)
         -> HomeList.Built
