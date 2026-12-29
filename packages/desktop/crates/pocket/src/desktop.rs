@@ -1,3 +1,4 @@
+pub(crate) mod alert;
 pub(crate) mod alerts;
 pub(crate) mod caption;
 pub(crate) mod chrome;
@@ -860,7 +861,7 @@ impl Render for Desktop {
         let sign_in = self.sign_in_view(gate, cx);
         let gated = gate != crate::sign_in::Gate::Open;
         // Each screen's top bar holds the caption buttons; the welcome and the sign-in have none, so the strip does.
-        caption::set_strip(caption::HAS_CAPTION && !shown);
+        caption::set_strip(!shown);
         let settings = self.screen == Screen::Settings;
         if settings {
             self.sync_settings(cx);
