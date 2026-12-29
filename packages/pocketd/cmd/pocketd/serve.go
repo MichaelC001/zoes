@@ -679,7 +679,7 @@ func serve(sock, handed string) error {
 			Config: settings.Values(), Providers: l.Paths(),
 			HostID: hostID, OS: runtime.GOOS, Arch: runtime.GOARCH, UserHome: userHome, Shell: shellenv.LoginShell(), Name: ws.MacName, Caps: ops.HostCaps}
 	}
-	dictation := voice.New(voice.Config{Dir: filepath.Join(home, "state", "voice"), Find: func() (string, []string, error) {
+	claudeVoice := voice.New(voice.Config{Dir: filepath.Join(home, "state", "voice"), Find: func() (string, []string, error) {
 		env := d.LoginEnv()
 		exe, ok := l.Find(providers.Claude.ID, env)
 		if !ok || !filepath.IsAbs(exe) {
@@ -687,6 +687,22 @@ func serve(sock, handed string) error {
 		}
 		return exe, env, nil
 	}})
+	codexVoice := voice.NewCodex(voice.CodexConfig{Recorder: []string{exe, "record-mic"}, Find: func(to voice.To) (string, []string, error) {
+		env := d.LoginEnv()
+		codex, ok := l.Find(providers.Codex.ID, env)
+		if !ok || !filepath.IsAbs(codex) {
+			return "", nil, voice.ErrCodexNotInstalled
+		}
+		return codex, d.Accounts.SignIn(env, providers.Codex.ID, l.SessionAccount(providers.Codex.ID, to.Account, to.Project)), nil
+	}, Accounts: func() (ids []string) {
+		for _, a := range d.Accounts.List(func(string, string) int { return 0 }) {
+			if a.Provider == providers.Codex.ID && a.SignedIn {
+				ids = append(ids, a.ID)
+			}
+		}
+		return ids
+	}})
+	dictation := voice.NewDictation(claudeVoice, codexVoice)
 	srv := &ops.Server{
 		Voice: dictation,
 		LinkTask: func(ctx context.Context, id string, data []byte) ([]byte, error) {
