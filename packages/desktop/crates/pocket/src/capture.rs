@@ -2068,7 +2068,7 @@ const INPUT_STEPS: &[(&str, Step)] = &[
     }),
 ];
 
-/// Does `command`, other than the runner's own `wait`, `shot` and `quit`.
+/// Does `command`, other than the runner's own `bench-type`, `wait`, `shot` and `quit`.
 fn perform(command: &Action, d: &mut Desktop, window: &mut Window, cx: &mut Context<Desktop>) -> Result<(), String> {
     let modifiers = Modifiers::default();
     match command {
@@ -2081,14 +2081,11 @@ fn perform(command: &Action, d: &mut Desktop, window: &mut Window, cx: &mut Cont
                 window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: k }), cx);
             });
         }
-        Action::Type(text) => {
+        Action::Type { text, bench: false } => {
             let text = text.clone();
             window.defer(cx, move |window, cx| {
-                for c in text.chars() {
-                    let key = if c == ' ' { "space".to_string() } else { c.to_string() };
-                    if let Ok(k) = Keystroke::parse_with_os(&key, keys::OS) {
-                        window.dispatch_keystroke(k, cx);
-                    }
+                for k in typed_keys(&text) {
+                    window.dispatch_keystroke(k, cx);
                 }
             });
         }
@@ -2200,8 +2197,34 @@ fn perform(command: &Action, d: &mut Desktop, window: &mut Window, cx: &mut Cont
                 window.dispatch_event(PlatformInput::Pinch(PinchEvent { position: at, delta, modifiers, phase: TouchPhase::Moved }), cx);
             });
         }
-        Action::Wait(_) | Action::Shot(_) | Action::Quit => {}
+        Action::Type { bench: true, .. } | Action::Wait(_) | Action::Shot(_) | Action::Quit => {}
     }
+    Ok(())
+}
+
+fn typed_keys(text: &str) -> impl Iterator<Item = Keystroke> {
+    text.chars().filter_map(|c| Keystroke::parse_with_os(&if c == ' ' { "space".to_string() } else { c.to_string() }, keys::OS).ok())
+}
+
+/// Types `text` and prints the keys' spread, each timed from its press through what it sets off to its frame drawn,
+/// without `draw`'s refresh. A frame's wait after each lets what the key started land, as a typist's does.
+async fn bench_type(cx: &mut AsyncApp, window: AnyWindowHandle, text: &str) -> Result<(), String> {
+    let mut took: Vec<Duration> = Vec::new();
+    for k in typed_keys(text) {
+        // A press draws a window that is still dirty first, which would count what changed since the last key.
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).map_err(|e| e.to_string())?;
+        let t = Instant::now();
+        let taken = cx.update_window(window, |_, window, cx| window.dispatch_keystroke(k, cx)).map_err(|e| e.to_string())?;
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).map_err(|e| e.to_string())?;
+        took.push(t.elapsed());
+        if !taken {
+            return Err("bench-type: nothing focused takes typing".into());
+        }
+        cx.background_executor().timer(Duration::from_millis(16)).await;
+    }
+    took.sort();
+    let (keys, ms) = (took.len(), |d: Duration| d.as_secs_f64() * 1e3);
+    eprintln!("[bench-type] keys={keys} p50={:.2}ms p90={:.2}ms max={:.2}ms", ms(took[keys / 2]), ms(took[keys * 9 / 10]), ms(took[keys - 1]));
     Ok(())
 }
 
@@ -2644,7 +2667,13 @@ impl Capture {
 
     /// Never ordered on screen; parked far away too, so the real cursor can't trigger hover styles.
     /// With `CAPTURE_HOLD` set it is shown instead, still unfocused, so it can be measured and driven from outside.
+    /// `CAPTURE_WINDOW=<w>x<h>` sizes it, in points.
     pub fn hide(opts: &mut WindowOptions) {
+        let asked =
+            std::env::var("CAPTURE_WINDOW").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some(size(px(w.parse().ok()?), px(h.parse().ok()?)))));
+        if let (Some(asked), Some(WindowBounds::Windowed(bounds))) = (asked, &mut opts.window_bounds) {
+            bounds.size = asked;
+        }
         if holding() {
             opts.focus = false;
             return;
@@ -2732,6 +2761,11 @@ async fn exec(cx: &mut AsyncApp, window: AnyWindowHandle, desktop: &Entity<Deskt
                 })
                 .map_err(|e| e.to_string())??;
             Ok(Done::Shot(Shot { name: name.clone(), png, layout }))
+        }
+        Action::Type { text, bench: true } => {
+            bench_type(cx, window, text).await?;
+            settle(cx, window, desktop, 300).await;
+            Ok(Done::Ran)
         }
         command => {
             cx.update_window(window, |_, window, cx| desktop.update(cx, |d, cx| perform(command, d, window, cx))).map_err(|e| e.to_string())??;
@@ -3118,6 +3152,7 @@ mod tests {
         let commands = [
             "key",
             "type",
+            "bench-type",
             "click",
             "right-click",
             "hand-click",
