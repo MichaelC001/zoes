@@ -83,7 +83,12 @@ impl Automations {
         if !auto.bound.is_empty() {
             rows.push(("Posts into", session_text(self.side.titles.get(&auto.bound).map(String::as_str)).to_string().into_any_element()));
         }
-        rows.push(("Folder", tilde(&auto.folder).into_any_element()));
+        let (host, folder) = hosts::split(&auto.folder);
+        if let Some(name) = host.and_then(|h| self.side.hosts.get(h)) {
+            rows.push(("Machine", name.clone().into_any_element()));
+        }
+        let folder = if host.is_some() { folder.to_string() } else { tilde(folder) };
+        rows.push(("Folder", folder.into_any_element()));
         if auto.schedule != Schedule::Webhook {
             rows.push(("If missed", "Skipped if over 12 hours late".into_any_element()));
         }
