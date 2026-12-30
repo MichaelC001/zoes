@@ -709,7 +709,7 @@ const SANDBOX_HOME = "/home/instabox";
 const sandboxHost = (m: SandboxMachine, link: Host["link"]) => {
   const conns = new Set<any>(), clients = new Set<any>();
   let paused = false;
-  // The sent Claude login's usage is known only once a reply reports it.
+  let access = !process.env.FIXTURE_CLAUDE_USAGE_OFF;
   let reported: ReturnType<typeof usage> | undefined;
   const id = (s: Sandbox) => s.agentId!.split("/")[1];
   const here = () => sandboxOn(m).filter((s) => s.agentId);
@@ -759,7 +759,7 @@ const sandboxHost = (m: SandboxMachine, link: Host["link"]) => {
             item(ws, f.agentId, { id: `a-${Date.now()}`, kind: "assistant", text: "Done. I pushed the branch." } as Item);
             item(ws, f.agentId, { id: `r-${Date.now()}`, kind: "result", ok: true, durationMs: 1200 });
             if (/push/i.test(f.text)) s.work = process.env.FIXTURE_SANDBOX_UNPUSHED ? { files: 1, commits: 0 } : { files: 0, commits: 0 };
-            reported = usage(41, 16);
+            if (access) reported = usage(41, 16);
             m.tell(s, "idle");
           }, Number(process.env.FIXTURE_SANDBOX_TURN_MS) || 1200);
         } else if (f.id) send({ type: "ack", id: f.id });
@@ -792,8 +792,13 @@ const sandboxHost = (m: SandboxMachine, link: Host["link"]) => {
         else if (op.op === "exec" && op.argv[3] === "worktree") {
           const listed = folders().flatMap(trees).map((t) => `worktree ${t.path}\nHEAD ${"0".repeat(40)}\nbranch refs/heads/${t.branch}\n\n`).join("");
           answer({ ev: "exec", stdout: Buffer.from(listed).toString("base64") });
-        } else if (op.op === "accounts" || op.op === "accounts.usage") answer({ ev: "accounts", accounts: [{ id: "builtin", provider: "claude", signedIn: sandboxLogins.claude, default: true, usage: reported }], autoSwitch: true });
-        else answer({ ev: "error", error: `${op.op} isn't in the fixture` });
+        } else if (["accounts", "accounts.usage", "accounts.claudeusage"].includes(op.op)) {
+          if (op.op === "accounts.claudeusage") {
+            access = op.text === "on";
+            if (!access) reported = undefined;
+          }
+          answer({ ev: "accounts", accounts: [{ id: "builtin", provider: "claude", signedIn: sandboxLogins.claude, default: true, usage: reported }], autoSwitch: true, claudeUsage: access });
+        } else answer({ ev: "error", error: `${op.op} isn't in the fixture` });
       }
     });
   }).listen(join(pocket, "hosts", `${m.hostId}.sock`));
@@ -1277,6 +1282,10 @@ function statsReading(host: string, procs: boolean) {
 // The sockets of the desktop's line-JSON channel, to tell of terminals that appear while it runs.
 const conns = new Set<Socket>();
 let spawned = 0;
+let claudeUsage = !process.env.FIXTURE_CLAUDE_USAGE_OFF;
+const reports = new Map<string, object | undefined>(claudeUsage ? ACCOUNTS.filter(a => a.provider === "claude").map(a => [a.id, "usage" in a ? a.usage : undefined] as const) : []);
+const limits = (session: number, week: number) => ({ ...usage(session, week), models: [{ name: "Sonnet", percent: 32, resetsAt: now + 4 * 1440 * MIN }], extraAvailable: true });
+const backups: Record<string, { provider: string; model: string; effort?: string }[]> = {};
 let accountsFails = Number(process.env.FIXTURE_ACCOUNTS_FAILS ?? 0);
 const ops = (c: Socket, first: Buffer) => {
   conns.add(c);
@@ -1294,7 +1303,16 @@ const ops = (c: Socket, first: Buffer) => {
       if (op.op === "status") reply({ ev: "status", status: { hostId: CLOUD_SESSIONS ? "fixture" : undefined, os: "darwin", caps: ["stats.v1"] } });
       if (op.op === "stats") reply({ ev: "stats", id: op.id, stats: statsReading("here", !!op.procs) });
       if (op.op === "accounts" && accountsFails-- > 0) reply({ ev: "error", error: "pocketd is starting" });
-      else if (op.op === "accounts" || op.op === "accounts.usage") reply({ ev: "accounts", accounts: ACCOUNTS, autoSwitch: true });
+      else if (["accounts", "accounts.usage", "accounts.claudeusage", "accounts.backups"].includes(op.op)) {
+        if (op.op === "accounts.backups") Object.assign(backups, op.backups);
+        if (op.op === "accounts.claudeusage") {
+          claudeUsage = op.text === "on";
+          if (!claudeUsage) reports.clear();
+          else reports.set(op.id || "builtin", limits(23, 51));
+        }
+        const accounts = ACCOUNTS.map(a => a.provider !== "claude" ? a : { ...a, usage: reports.get(a.id) });
+        reply({ ev: "accounts", accounts, autoSwitch: true, claudeUsage, backups });
+      }
       if (op.op === "attach") reply({ ev: "snapshot", id: op.id, cols: 140, rows: ROWS, data: Buffer.from(screen(op.id)).toString("base64") });
       if (op.op === "accounts.signin") {
         const id = `signin-${op.key}`;
@@ -1312,7 +1330,7 @@ const ops = (c: Socket, first: Buffer) => {
         else if (op.op === "voice.stop") reply({ ev: "ok", text: process.env.FIXTURE_VOICE_TEXT ?? "Refactor the login handler to use OAuth" });
         else reply({ ev: "ok" });
       }
-      if (process.env.FIXTURE_LOG && ["input", "resize", "spawn", "close", "accounts.signin"].includes(op.op))
+      if (process.env.FIXTURE_LOG && ["input", "resize", "spawn", "close", "accounts.signin", "accounts", "accounts.usage", "accounts.claudeusage", "accounts.backups"].includes(op.op))
         appendFileSync(process.env.FIXTURE_LOG.replace(/\.jsonl$/, "-terminals.jsonl"), JSON.stringify({ ...op, ...(op.data && { data: Buffer.from(op.data, "base64").toString("latin1") }) }) + "\n");
       // A new terminal (a split, a new tab) is a shell with a prompt; input is echoed back as output.
       if (op.op === "spawn") {
@@ -1918,6 +1936,7 @@ git diff --numstat "$start" "$end"`;
 };
 const update = (ws: Ws, agentId: string, status: string) => {
   const s = summaries.find((s) => s.id === agentId);
+  if (s?.provider === "claude" && claudeUsage && status === "idle") reports.set("builtin", limits(42, 72));
   if (s) ws.send(JSON.stringify({ type: "agent.update", agent: { ...withRemote(s), status, updatedAt: Date.now() } }));
 };
 // As pocketd's Registry.Remove: one update to closed, then the agent is gone from every list.

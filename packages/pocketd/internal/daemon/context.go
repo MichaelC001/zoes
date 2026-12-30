@@ -40,7 +40,7 @@ func (c pipeDriver) PreviewContext(provider, model string) (proto.ContextPreview
 }
 
 func (c pipeDriver) Handoff(ctx context.Context, h proto.ChatHandoff, text string, start func()) error {
-	return c.d.transferContext(ctx, c.pr, h, text, start)
+	return c.d.transferContext(ctx, c.pr, h, text, start, nil)
 }
 
 var errWrongSession = errors.New("The selected conversation is unavailable")
@@ -65,6 +65,24 @@ func (d *Daemon) prepareContext(pr *presence, provider, model string) (proto.Con
 	source := terminalEntry(pr.t.Info())
 	pr.save(&source)
 	return d.contextFrom(pr.a, source, provider, model)
+}
+
+// accountFor is the account e's chat runs on once handed to provider: the one
+// it left there at a limit, else a new session's, or one with room for model.
+func (d *Daemon) accountFor(e state.Terminal, provider, model string) (string, error) {
+	f := d.Registry.Load()
+	project, _ := worktree.Project(f, e.LaunchDir)
+	prefer := f.Repos[project].Accounts[provider]
+	if prev, ok := e.Previous[provider]; ok && e.Left != nil && e.Left.Provider == provider {
+		prefer = storeAccount(prev.Account)
+	}
+	id, err := d.Accounts.Pick(provider, "", prefer)
+	if err == nil && d.Accounts.AutoSwitch() {
+		if to, ok := d.roomFor(provider, id, model); ok {
+			return to, nil
+		}
+	}
+	return id, err
 }
 
 func (d *Daemon) contextFrom(a *agent.Agent, source state.Terminal, provider, model string) (proto.ContextPreview, state.Terminal, error) {
@@ -94,9 +112,7 @@ func (d *Daemon) contextFrom(a *agent.Agent, source state.Terminal, provider, mo
 	account := ""
 	cwd := source.LaunchDir
 	if d.Accounts != nil && accounts.Managed(provider) {
-		f := d.Registry.Load()
-		project, _ := worktree.Project(f, cwd)
-		picked, err := d.Accounts.Pick(provider, "", f.Repos[project].Accounts[provider])
+		picked, err := d.accountFor(source, provider, model)
 		if err != nil {
 			return empty, dst, err
 		}
@@ -134,13 +150,14 @@ func (d *Daemon) contextFrom(a *agent.Agent, source state.Terminal, provider, mo
 }
 
 func (c streamDriver) Handoff(ctx context.Context, h proto.ChatHandoff, text string, start func()) error {
-	return c.d.transferContext(ctx, c.pr, h, text, start)
+	return c.d.transferContext(ctx, c.pr, h, text, start, nil)
 }
 func (c codexChatDriver) Handoff(ctx context.Context, h proto.ChatHandoff, text string, start func()) error {
-	return c.d.transferContext(ctx, c.pr, h, text, start)
+	return c.d.transferContext(ctx, c.pr, h, text, start, nil)
 }
 
-func (d *Daemon) transferContext(ctx context.Context, pr *presence, h proto.ChatHandoff, text string, start func()) error {
+// edit, when not nil, changes what the destination is saved with.
+func (d *Daemon) transferContext(ctx context.Context, pr *presence, h proto.ChatHandoff, text string, start func(), edit func(*state.Terminal)) error {
 	if _, _, ok := slashCommand(text); ok {
 		return errors.New("Send a message first, then run the command on the new provider")
 	}
@@ -164,6 +181,10 @@ func (d *Daemon) transferContext(ctx context.Context, pr *presence, h proto.Chat
 		e.SwitchingProvider = true
 		e.Provider, e.Account, e.Launch = dst.Provider, dst.Account, dst.Launch
 		e.ConversationID, e.TranscriptPath, e.Fresh, e.Previous = dst.ConversationID, dst.TranscriptPath, dst.Fresh, dst.Previous
+		e.AccountPicked, e.Left = false, nil
+		if edit != nil {
+			edit(e)
+		}
 	}, func(now proto.AgentSummary) bool {
 		return restartable(now) && now.ProviderSessionID == s.ProviderSessionID && now.Resets == s.Resets && now.MaxSeq == dst.Previous[s.Provider].After && now.Account == s.Account && now.Access == s.Access && now.Switching == ""
 	}, "")

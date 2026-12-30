@@ -79,12 +79,13 @@ func (c *chatter) read(prompts chan<- string) {
 			Type      string `json:"type"`
 			RequestID string `json:"request_id"`
 			Request   struct {
-				Subtype  string         `json:"subtype"`
-				TaskID   string         `json:"task_id"`
-				Model    string         `json:"model"`
-				Mode     string         `json:"mode"`
-				Settings map[string]any `json:"settings"`
-				Enabled  bool           `json:"enabled"`
+				Subtype       string         `json:"subtype"`
+				SkipBehaviors bool           `json:"skip_behaviors"`
+				TaskID        string         `json:"task_id"`
+				Model         string         `json:"model"`
+				Mode          string         `json:"mode"`
+				Settings      map[string]any `json:"settings"`
+				Enabled       bool           `json:"enabled"`
 			} `json:"request"`
 			Response map[string]any `json:"response"`
 			Message  struct {
@@ -133,6 +134,17 @@ func (c *chatter) read(prompts chan<- string) {
 			if l.Request.Subtype == "initialize" {
 				response["models"] = []map[string]any{{"value": "default", "displayName": "Default"}, {"value": "fake-claude-opus", "displayName": "Fake Opus"}}
 			}
+			if l.Request.Subtype == "get_usage" && l.Request.SkipBehaviors && slices.Contains(os.Args, "--no-session-persistence") && slices.Contains(os.Args, "--strict-mcp-config") {
+				response["rate_limits_available"] = true
+				response["rate_limits"] = map[string]any{
+					"five_hour": map[string]int{"utilization": 23},
+					"seven_day": map[string]int{"utilization": 51},
+				}
+				var used map[string]any
+				if raw, err := os.ReadFile(configFile("usage.json")); err == nil && json.Unmarshal(raw, &used) == nil {
+					response["rate_limits"] = used
+				}
+			}
 			if l.Request.Subtype == "side_question" {
 				response["response"] = "side answer"
 			}
@@ -179,6 +191,8 @@ func (c *chatter) turn(text string) {
 	id := fmt.Sprintf("toolu_%d", c.next)
 	failed, quiet := false, false
 	switch {
+	case c.limited(model):
+		failed = true
 	case model == "bogus":
 		a := assistant(map[string]any{"type": "text", "text": "There's an issue with the selected model (bogus)."})
 		a["isApiErrorMessage"] = true
@@ -275,6 +289,38 @@ func (c *chatter) turn(text string) {
 		c.s.write(map[string]any{"type": "system", "subtype": "stop_hook_summary", "hookCount": 1})
 	}
 	c.send(map[string]any{"type": "result", "subtype": "success", "is_error": failed, "session_id": c.s.id})
+}
+
+// configFile is name in the folder of the account claude runs on.
+func configFile(name string) string {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(os.Getenv("HOME"), ".claude")
+	}
+	return filepath.Join(dir, name)
+}
+
+// limited ends the turn as claude does at a limit when the account's folder
+// has a "full" file: the limit's type, and its reset in unix seconds.
+func (c *chatter) limited(model string) bool {
+	raw, err := os.ReadFile(configFile("full"))
+	if err != nil {
+		return false
+	}
+	var kind string
+	var reset int64
+	fmt.Sscan(string(raw), &kind, &reset)
+	if own, ok := strings.CutPrefix(kind, "seven_day_"); ok && !strings.Contains(model, own) {
+		return false
+	}
+	c.send(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "rejected", "rateLimitType": kind, "resetsAt": reset, "utilization": 1}})
+	a := assistant(map[string]any{"type": "text", "text": "You've hit your limit"})
+	a["isApiErrorMessage"], a["error"] = true, "rate_limit"
+	a["message"].(map[string]any)["model"] = "<synthetic>"
+	c.s.write(a)
+	c.send(map[string]any{"type": "assistant", "message": a["message"], "session_id": c.s.id})
+	note("at a limit: %s", kind)
+	return true
 }
 
 // run asks to run cmd as claude does: the PermissionRequest hook fires too,
