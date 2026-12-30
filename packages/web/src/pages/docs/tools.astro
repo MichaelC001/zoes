@@ -16,6 +16,7 @@ List their access limits. Don't start a session or change anything.</code></pre>
 			<table>
 				<thead><tr><th>Goal</th><th>Tools and behavior</th></tr></thead>
 				<tbody>
+					<tr><td>Manage tickets</td><td><code>zoes_ticket_list</code> filters and pages through tickets. <code>zoes_ticket_read</code> shows details or downloads an attachment. <code>zoes_ticket_save</code> creates a ticket or edits one or more. <code>zoes_ticket_set</code> moves, starts, reorders, closes or reopens tickets. <code>zoes_ticket_comment</code> adds text or files. <code>zoes_ticket_limit</code> changes how many tickets run at once. See <a href="/docs/board#manage-tickets-from-a-chat">Manage tickets from a chat</a>.</td></tr>
 					<tr><td>Find an earlier chat</td><td><code>zoes_thread_list</code> lists sessions. <code>zoes_thread_search</code> matches conversation text, titles, branches and pull requests. Use <code>zoes_thread_read</code> for messages or tool activity.</td></tr>
 					<tr><td>Continue a session</td><td><code>zoes_thread_send</code> starts a turn in an idle session. In a busy session, the default <code>auto</code> mode steers the current turn when supported or queues the message. <code>zoes_queue</code> lists, edits, reorders, cancels or sends queued messages.</td></tr>
 					<tr><td>Wait or stop</td><td><code>zoes_thread_wait</code> waits up to 45 seconds for the turn to finish or need input. If it returns <code>waitTimedOut</code>, the turn may still be running. <code>zoes_thread_interrupt</code> stops the current turn.</td></tr>
