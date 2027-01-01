@@ -61,7 +61,7 @@ impl PrSide {
         }
     }
 
-    fn fix_button(&self, action: FixAction, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn fix_button(&self, action: FixAction, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let base = |id: &'static str, glyph: &'static str, label: String, primary: bool| {
             let (fill, ink) = if primary { (TEXT, ON_TEXT) } else { (FILL_2, TEXT) };
             div()
@@ -102,7 +102,7 @@ impl PrSide {
     }
 
     /// Merge with the chosen method, and the methods under it; `held` says why it can't yet. Filled once ready with nothing left to fix.
-    fn split(&self, ready: bool, busy: Option<&'static str>, held: Option<String>, nothing_to_fix: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn split(&self, ready: bool, busy: Option<&'static str>, held: Option<String>, nothing_to_fix: bool, cx: &mut Context<Self>) -> Div {
         let method = self.track.method;
         let filled = (ready && nothing_to_fix) || busy.is_some();
         let tint = move |a: f32| if filled { Hsla::from(ON_TEXT).opacity(a) } else { Hsla::from(TEXT).opacity(a * 0.5) };
@@ -127,7 +127,7 @@ impl PrSide {
                 .active(move |s| s.bg(tint(0.22)))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.merge_pr(cx)))
         });
-        let chevron = cell("pr-merge-methods").w(px(36.)).rounded_r(px(9.)).child(glyph("chevron-up", "pr-merge-methods")).when(busy.is_none(), |d| {
+        let chevron = cell("pr-merge-methods").w(px(36.)).rounded_r(px(9.)).child(glyph("chevron-down", "pr-merge-methods")).when(busy.is_none(), |d| {
             ui::popover_trigger(
                 d.cursor_pointer().hover(move |s| s.bg(tint(0.12))).active(move |s| s.bg(tint(0.22))),
                 self.merge_menu,

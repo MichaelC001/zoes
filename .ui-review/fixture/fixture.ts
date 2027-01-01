@@ -264,6 +264,8 @@ Object.assign(SCENARIOS, QUIET);
 
 const [name, arg] = process.argv.slice(2);
 const ONE_SIDEBAR = !!process.env.FIXTURE_ONE_SIDEBAR;
+const GH_PRS = !!process.env.FIXTURE_GH_PRS;
+const ORIGIN_OWNER = ONE_SIDEBAR ? "mingo023" : GH_PRS ? "acme" : "";
 if (ONE_SIDEBAR) {
   process.env.FIXTURE_HOST_FILES = "1";
   process.env.FIXTURE_HOST_AGENTS = "1";
@@ -443,10 +445,14 @@ if (process.env.FIXTURE_IDLE) for (const a of scenario.agents) a.status = "idle"
 
 // FIXTURE_GH_STUB=1 puts a `gh` on this Mac's login-shell PATH: one account, `pr view` always refused (so the PRs a capture step set stay), and
 // comment, create, merge, ready and graphql mutations succeed. Each call is appended to <home>/gh.log, argv then the working directory.
+// FIXTURE_GH_PRS=1 (implies it) has two accounts and the pull requests of gh-prs.ts behind that `gh`, and gives this Mac's projects acme/<name> as origin. FIXTURE_GH_NO_DIFF=1 has it refuse every diff, FIXTURE_GH_NO_VIEW=1 every pull request's page.
+// FIXTURE_GH_PRS=worst has it list what strains the page, =none nothing; FIXTURE_GH_DELAY=<ms> holds each of its answers but `auth` that long.
+const ghKnobs = ["PRS", "NO_DIFF", "NO_VIEW", "DELAY"].map((k) => `FIXTURE_GH_${k}=${process.env[`FIXTURE_GH_${k}`] ?? ""}`).join(" ");
 const mergedTrees = scenario.agents.filter((a) => a.merged).map((a) => treePath(a.repo, a.branch!));
-if (process.env.FIXTURE_GH_STUB || mergedTrees.length) {
+if (process.env.FIXTURE_GH_STUB || GH_PRS || mergedTrees.length) {
   const script = `#!/bin/sh
 echo "$* (in $PWD)" >> "$HOME/gh.log"
+${GH_PRS ? `[ "$1" = --version ] || ${ghKnobs} exec "${process.execPath}" "${join(import.meta.dir, "gh-prs.ts")}" "$@"` : ""}
 case "$1 $2" in
   "--version "*) echo "gh version 2.81.0 (2026-01-01)";;
   "auth status") printf 'github.com\\n  ✓ Logged in to github.com account me (keyring)\\n  - Active account: true\\n';;
@@ -589,14 +595,14 @@ const sections = () => scenario.groups && {
 const BACK_THREAD = "/home/dev/.zoes/sessions/calm-river";
 const lostThreads = process.env.FIXTURE_LOST_HOST ? ["savvy-crane", "calm-river"].map((t) => `//5f0c1d9e7a3b2846/home/dev/.zoes/sessions/${t}`) : [];
 if (process.env.FIXTURE_DICTATION) cpSync(process.env.FIXTURE_DICTATION, join(pocket, "dictation"), { recursive: true, mode: constants.COPYFILE_FICLONE });
-write(join(pocket, "desktop.json"), JSON.stringify({ dictation: process.env.FIXTURE_DICTATION ? { langs: (process.env.FIXTURE_DICTATION_LANGS ?? "vi,en").split(","), met: !process.env.FIXTURE_DICTATION_UNMET } : undefined, agents: process.env.FIXTURE_PROVIDER ? { default: process.env.FIXTURE_PROVIDER } : undefined, projects: [...scenario.repos.map(repoPath), ...hostProjects, ...lostThreads], scratch: lostThreads, forgotten: process.env.FIXTURE_BACK_HOST ? { [`//devbox${BACK_THREAD}`]: "", "//devbox/home/dev/code/app-android-search": "//devbox/home/dev/code/app-android" } : {}, origins: ONE_SIDEBAR ? Object.fromEntries([...scenario.repos.map(repoPath), ...hostProjects].map(p => [p, `git@github.com:mingo023/${p.split("/").at(-1)}.git`])) : undefined, children: children.map((c) => [c.id, c.parent]), sections: sections(), collapsed: scenario.collapsed?.map(repoPath), repos: process.env.FIXTURE_HOST_GH ? { "//devbox/home/dev/code/app-ios": { gh_account: "work" } } : {}, tracked, hosts: legacyHosts, first_launch: process.env.FIXTURE_FIRST_LAUNCH ? Number(process.env.FIXTURE_FIRST_LAUNCH) : undefined, appearance: process.env.FIXTURE_BACKGROUND ? { background: process.env.FIXTURE_BACKGROUND } : undefined }));
+write(join(pocket, "desktop.json"), JSON.stringify({ dictation: process.env.FIXTURE_DICTATION ? { langs: (process.env.FIXTURE_DICTATION_LANGS ?? "vi,en").split(","), met: !process.env.FIXTURE_DICTATION_UNMET } : undefined, agents: process.env.FIXTURE_PROVIDER ? { default: process.env.FIXTURE_PROVIDER } : undefined, projects: [...scenario.repos.map(repoPath), ...hostProjects, ...lostThreads], scratch: lostThreads, forgotten: process.env.FIXTURE_BACK_HOST ? { [`//devbox${BACK_THREAD}`]: "", "//devbox/home/dev/code/app-android-search": "//devbox/home/dev/code/app-android" } : {}, origins: ORIGIN_OWNER ? Object.fromEntries([...scenario.repos.map(repoPath), ...hostProjects].map(p => [p, `git@github.com:${ORIGIN_OWNER}/${p.split("/").at(-1)}.git`])) : undefined, children: children.map((c) => [c.id, c.parent]), sections: sections(), collapsed: scenario.collapsed?.map(repoPath), repos: process.env.FIXTURE_HOST_GH ? { "//devbox/home/dev/code/app-ios": { gh_account: "work" } } : {}, tracked, hosts: legacyHosts, first_launch: process.env.FIXTURE_FIRST_LAUNCH ? Number(process.env.FIXTURE_FIRST_LAUNCH) : undefined, appearance: process.env.FIXTURE_BACKGROUND ? { background: process.env.FIXTURE_BACKGROUND } : undefined }));
 
 // As pocketd's registry: the projects it holds, by path, each with the id it minted.
 const registered = new Map<string, { id: string; repo: Record<string, unknown> }>(
   [...scenario.repos.map(repoPath), join(home, "code", "app-extra"), ...(process.env.FIXTURE_THREAD ? [threadPath] : [])].map((path, i) => [path, { id: `p${i + 1}`, repo: {} }]),
 );
 const registrySettings = { git: { remote: "", commit_all: null, force_with_lease: false }, access: "", worktree_root: "" };
-const registryList = () => JSON.stringify({ type: "registry.list", projects: [...registered].map(([path, p]) => ({ id: p.id, path, repo: p.repo, ...(ONE_SIDEBAR ? { origin: `git@github.com:mingo023/${path.split("/").at(-1)}.git` } : {}) })), tracked, settings: registrySettings });
+const registryList = () => JSON.stringify({ type: "registry.list", projects: [...registered].map(([path, p]) => ({ id: p.id, path, repo: p.repo, ...(ORIGIN_OWNER ? { origin: `git@github.com:${ORIGIN_OWNER}/${path.split("/").at(-1)}.git` } : {}) })), tracked, settings: registrySettings });
 const registryVerb = (f: { type: string; path?: string; repo?: Record<string, unknown>; settings?: typeof registrySettings; tracked?: boolean }) => {
   if (f.type === "project.add" && f.path && !registered.has(f.path)) registered.set(f.path, { id: `p${registered.size + 1}`, repo: f.repo ?? {} });
   else if (f.type === "project.remove" && f.path) registered.delete(f.path);
