@@ -275,8 +275,8 @@ public enum ChatGallery {
                 }
                 return s
             },
-            frame("6.6", overlay: .background) { wallet(WalletChat.running(background: 3), goal: goal("paused")) },
-            frame("6.13", overlay: .goal) { wallet(WalletChat.solo, goal: goal("active")) },
+            frame("6.6", work: .background) { wallet(WalletChat.running(background: 3), goal: goal("paused")) },
+            frame("6.13", work: .goal) { wallet(WalletChat.solo, goal: goal("active")) },
             frame("6.14", height: 924) {
                 let s = wallet(WalletChat.solo)
                 s.draft.text = "Also cap the delay at 10s"
@@ -383,7 +383,7 @@ public enum ChatGallery {
     }
 
     @MainActor static func frame(
-        _ id: String, height: CGFloat = 890, dark: Bool = false, overlay: ChatOverlay? = nil,
+        _ id: String, height: CGFloat = 890, dark: Bool = false, overlay: ChatOverlay? = nil, work: WorkSheet? = nil,
         startAt: (@MainActor (ChatStore) -> String?)? = nil, make: @escaping @MainActor () -> ChatStore
     ) -> GalleryScene {
         GalleryScene("d\(id)", size: CGSize(width: 393, height: height), dark: dark) {
@@ -395,8 +395,25 @@ public enum ChatGallery {
                     store: store, machine: "Mingo's MacBook Pro", openLink: { _ in }, live: false, git: host.git.changes(walletCwd), more: more,
                     overlay: overlay, startAt: startAt?(store))
             }
+            .overlay(alignment: .bottom) { if let work { sheet(work, store) } }
             .environment(\.frozenNow, Sample.now)
             .environment(\.promptImages, PromptImages(scope: "gallery") { attachments[$0] }))
+        }
+    }
+
+    /// Drawn in place: a real sheet has its own window, which the gallery doesn't capture.
+    @MainActor private static func sheet(_ work: WorkSheet, _ store: ChatStore) -> some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.32)
+            Group {
+                switch work {
+                case .goal: if let goal = store.summary?.goal { GoalSheet(store: store, goal: goal) }
+                case .background: BackgroundSheet(store: store) { _ in }
+                }
+            }
+            .frame(height: 280)
+            .background(Palette.bg.color)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: Radius.sheet, topTrailingRadius: Radius.sheet, style: .continuous))
         }
     }
 
